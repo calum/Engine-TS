@@ -41,7 +41,7 @@ import World from '#/engine/World.js';
 const NpcOps: CommandHandlers = {
     // custom: like npc_findhero, but for the player at damage rank $rank (0 = most damage). Pushes 0 for an empty rank or an offline player.
     [ScriptOpcode.NPC_FINDHEROAT]: state => {
-        const hash64 = state.activeNpc.heroPoints.findHeroAt(state.popInt());
+        const hash64 = state.activeNpc.heroPoints?.findHeroAt(state.popInt()) ?? -1n;
         const player = hash64 === -1n ? null : World.getPlayerByHash64(hash64);
         if (!player) {
             state.pushInt(0);
