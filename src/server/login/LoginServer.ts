@@ -2,6 +2,7 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 
 import * as bcrypt from 'bcrypt-ts';
+import { sql } from 'kysely';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { db, toDbDate } from '#/db/query.js';
@@ -11,7 +12,7 @@ import { PlayerStatEnabled } from '#/engine/entity/PlayerStat.js';
 import Packet from '#/io/Packet.js';
 import Environment from '#/util/Environment.js';
 import { toSafeName } from '#/util/JString.js';
-import { printInfo } from '#/util/Logger.js';
+import { printError, printException, printInfo } from '#/util/Logger.js';
 import { startManagementWeb } from '#/web.js';
 import InvType from '#/cache/config/InvType.js';
 
@@ -26,8 +27,8 @@ async function updateHiscores(account: { id: number; staffmodlevel: number; bann
         return;
     }
 
-    const insert = [];
-    const update = [];
+    const insert: { account_id: number; profile: string; type: number; level: number; value: number }[] = [];
+    const update: { type: number; level: number; value: number }[] = [];
 
     let totalXp = 0;
     let totalLevel = 0;
@@ -67,28 +68,32 @@ async function updateHiscores(account: { id: number; staffmodlevel: number; bann
             .execute();
     }
 
+    const types: number[] = [];
     for (let stat = 0; stat < player.stats.length; stat++) {
-        if (!PlayerStatEnabled[stat]) {
-            continue;
+        if (PlayerStatEnabled[stat] && player.baseLevels[stat] >= 15) {
+            types.push(stat + 1);
         }
+    }
 
-        if (player.baseLevels[stat] >= 15) {
-            const hiscoreType = stat + 1;
+    if (types.length > 0) {
+        const rows = await db.selectFrom('hiscore').select(['type', 'value']).where('account_id', '=', account.id).where('type', 'in', types).where('profile', '=', profile).execute();
+        const current = new Map(rows.map(row => [row.type, row.value]));
 
-            // todo: can we upsert in kysely?
-            const existing = await db.selectFrom('hiscore').select('type').select('value').where('account_id', '=', account.id).where('type', '=', hiscoreType).where('profile', '=', profile).executeTakeFirst();
-            if (existing && existing.value !== player.stats[stat]) {
-                update.push({
-                    type: hiscoreType,
-                    level: player.baseLevels[stat],
-                    value: player.stats[stat],
-                    date: toDbDate(new Date())
-                });
-            } else if (!existing) {
+        for (const type of types) {
+            const stat = type - 1;
+            const value = current.get(type);
+
+            if (typeof value === 'undefined') {
                 insert.push({
                     account_id: account.id,
                     profile,
-                    type: hiscoreType,
+                    type,
+                    level: player.baseLevels[stat],
+                    value: player.stats[stat]
+                });
+            } else if (value !== player.stats[stat]) {
+                update.push({
+                    type,
                     level: player.baseLevels[stat],
                     value: player.stats[stat]
                 });
@@ -100,9 +105,31 @@ async function updateHiscores(account: { id: number; staffmodlevel: number; bann
         await db.insertInto('hiscore').values(insert).execute();
     }
 
-    // todo: batch update query?
-    for (let i = 0; i < update.length; i++) {
-        await db.updateTable('hiscore').set(update[i]).where('account_id', '=', account.id).where('type', '=', update[i].type).where('profile', '=', profile).execute();
+    if (update.length > 0) {
+        const levels = sql.join(
+            update.map(row => sql`when ${row.type} then ${row.level}`),
+            sql` `
+        );
+        const values = sql.join(
+            update.map(row => sql`when ${row.type} then ${row.value}`),
+            sql` `
+        );
+
+        await db
+            .updateTable('hiscore')
+            .set({
+                level: sql<number>`case ${sql.ref('type')} ${levels} end`,
+                value: sql<number>`case ${sql.ref('type')} ${values} end`,
+                date: toDbDate(new Date())
+            })
+            .where('account_id', '=', account.id)
+            .where(
+                'type',
+                'in',
+                update.map(row => row.type)
+            )
+            .where('profile', '=', profile)
+            .execute();
     }
 }
 
@@ -136,6 +163,25 @@ export default class LoginServer {
             return true;
         }
         return false;
+    }
+
+    async writeSave(raw: Buffer, profile: string, username: string): Promise<boolean> {
+        let problem: string | null = null;
+        if (!PlayerLoading.verify(new Packet(raw))) {
+            problem = 'the save is invalid';
+        } else if (await this.wouldResetSaveFile(raw, profile, username)) {
+            problem = 'it would reset progress';
+        }
+
+        // the world drops its copy after logout so keep rejected saves for recovery
+        const file = `data/players/${profile}/${username}.sav${problem ? '.rejected' : ''}`;
+        await fsp.mkdir(`data/players/${profile}`, { recursive: true });
+        await fsp.writeFile(file, raw);
+
+        if (problem) {
+            printError(`Rejected save for ${username}: ${problem}, kept a copy in ${file}`);
+        }
+        return problem === null;
     }
 
     constructor() {
@@ -280,8 +326,9 @@ export default class LoginServer {
                                     const save = await fsp.readFile(`data/players/${profile}/${username}.sav`);
                                     if (!save || !PlayerLoading.verify(new Packet(save))) {
                                         // Extreme safety check for savefile existing but having bad data on read:
-                                        console.error('on reconnect, account_id %s had invalid save data on disk', account.id);
+                                        printError(`Rejected reconnect for ${username}: invalid save on disk`);
                                         this.rejectLoginForSafety(s, replyTo);
+                                        return;
                                     }
                                     s.send(
                                         JSON.stringify({
@@ -350,7 +397,7 @@ export default class LoginServer {
                                 // not an error - never logged in before
                                 // ^ Only not an error if the user has never logged in before:
                                 if (account.logout_time !== null) {
-                                    console.error('on login, account_id %s had no save data on disk!', account.id);
+                                    printError(`Rejected login for ${username}: no save on disk`);
                                     this.rejectLoginForSafety(s, replyTo);
                                     return;
                                 } else {
@@ -369,7 +416,7 @@ export default class LoginServer {
                                 const save = await fsp.readFile(`data/players/${profile}/${username}.sav`);
                                 // Extreme safety check for savefile existing but having bad data on read:
                                 if (!save || !PlayerLoading.verify(new Packet(save))) {
-                                    console.error('on login, account_id %s had invalid save data on disk!', account.id);
+                                    printError(`Rejected login for ${username}: invalid save on disk`);
                                     this.rejectLoginForSafety(s, replyTo);
                                     return;
                                 }
@@ -416,15 +463,7 @@ export default class LoginServer {
                         const { replyTo, username, save } = msg;
 
                         const raw = Buffer.from(save, 'base64');
-                        if (PlayerLoading.verify(new Packet(raw)) && !(await this.wouldResetSaveFile(raw, profile, username))) {
-                            if (!fs.existsSync(`data/players/${profile}`)) {
-                                await fsp.mkdir(`data/players/${profile}`, { recursive: true });
-                            }
-
-                            await fsp.writeFile(`data/players/${profile}/${username}.sav`, raw);
-                        } else {
-                            console.error(username, 'Invalid save file');
-                        }
+                        const saved = await this.writeSave(raw, profile, username);
 
                         const account = await db
                             .selectFrom('account')
@@ -454,20 +493,14 @@ export default class LoginServer {
                             })
                         );
 
-                        await updateHiscores(account, PlayerLoading.load(username, new Packet(raw), null), profile);
+                        if (saved) {
+                            await updateHiscores(account, PlayerLoading.load(username, new Packet(raw), null), profile);
+                        }
                     } else if (type === 'player_autosave') {
                         const { username, save } = msg;
 
                         const raw = Buffer.from(save, 'base64');
-                        if (PlayerLoading.verify(new Packet(raw)) && !(await this.wouldResetSaveFile(raw, profile, username))) {
-                            if (!fs.existsSync(`data/players/${profile}`)) {
-                                await fsp.mkdir(`data/players/${profile}`, { recursive: true });
-                            }
-
-                            await fsp.writeFile(`data/players/${profile}/${username}.sav`, raw);
-                        } else {
-                            console.error(username, 'Invalid save file');
-                        }
+                        await this.writeSave(raw, profile, username);
                     } else if (type === 'player_force_logout') {
                         const { username } = msg;
 
@@ -515,7 +548,7 @@ export default class LoginServer {
                             .executeTakeFirst();
                     }
                 } catch (err) {
-                    console.error(err);
+                    printException('[Login]: Failed to handle message', err);
                 }
             });
 

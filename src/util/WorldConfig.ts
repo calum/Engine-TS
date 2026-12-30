@@ -11,6 +11,7 @@ export interface WorldConfig {
     web: {
         port: number;
         allowedOrigin: string;
+        trustProxy: string;
         managementPort: number;
     };
     engine: {
@@ -88,10 +89,11 @@ export function createDefaultWorldConfig(): WorldConfig {
         web: {
             port: process.platform === 'win32' || process.platform === 'darwin' ? 80 : 8888,
             allowedOrigin: '',
+            trustProxy: '',
             managementPort: 8898
         },
         engine: {
-            revision: 274
+            revision: 289
         },
         node: {
             id: 10,
@@ -192,6 +194,82 @@ export function normalizeWorldConfig(value: unknown): WorldConfig {
     return config;
 }
 
+export function validateWorldConfig(config: WorldConfig): Record<string, string> {
+    const errors: Record<string, string> = {};
+
+    const checkRange = (key: string, value: number, min: number, max: number) => {
+        if (!Number.isInteger(value) || value < min || value > max) {
+            errors[key] = `Enter a whole number from ${min} to ${max}.`;
+        }
+    };
+
+    checkRange('node.id', config.node.id, 1, 255);
+    checkRange('node.maxConnected', config.node.maxConnected, 1, 2046);
+    if (!Number.isInteger(config.node.xpRate) || config.node.xpRate < 0) {
+        errors['node.xpRate'] = 'Enter a whole number of 0 or more.';
+    }
+    checkRange('node.hopTime', config.node.hopTime, 0, 86400000);
+    checkRange('node.minimumWealthValueEvent', config.node.minimumWealthValueEvent, 0, 2147483647);
+    checkRange('node.rateLimitAddressLogin', config.node.rateLimitAddressLogin, 0, 100000);
+    checkRange('node.rateLimitDeviceLogin', config.node.rateLimitDeviceLogin, 0, 100000);
+    checkRange('engine.revision', config.engine.revision, 1, 65535);
+
+    const ports: [string, number][] = [
+        ['web.port', config.web.port],
+        ['node.port', config.node.port],
+        ['web.managementPort', config.web.managementPort]
+    ];
+
+    for (const service of ['login', 'friend', 'logger'] as const) {
+        if (config.easyStartup) {
+            ports.push([`${service}.port`, config[service].port]);
+        } else {
+            checkRange(`${service}.port`, config[service].port, 1, 65535);
+        }
+
+        if (config[service].enabled && config[service].host.trim() === '') {
+            errors[`${service}.host`] = 'Enter an address.';
+        }
+    }
+
+    const usedPorts = new Map<number, string>();
+    for (const [key, port] of ports) {
+        checkRange(key, port, 1, 65535);
+
+        const other = usedPorts.get(port);
+        if (other) {
+            errors[key] = errors[other] = `Port ${port} is used by more than one setting.`;
+        }
+        usedPorts.set(port, key);
+    }
+
+    if (!/^[\w-]+$/.test(config.node.profile)) {
+        errors['node.profile'] = 'Use only letters, numbers, dashes and underscores.';
+    }
+
+    if (config.node.debugProcChar.length !== 1) {
+        errors['node.debugProcChar'] = 'Enter a single character.';
+    }
+
+    if (!fs.existsSync(config.build.srcDir)) {
+        errors['build.srcDir'] = `No folder was found at ${path.resolve(config.build.srcDir)}.`;
+    }
+
+    if (config.db.backend === 'mysql') {
+        checkRange('db.port', config.db.port, 1, 65535);
+
+        for (const key of ['host', 'user', 'name'] as const) {
+            if (config.db[key].trim() === '') {
+                errors[`db.${key}`] = 'This is required.';
+            }
+        }
+    } else if (config.db.backend !== 'sqlite') {
+        errors['db.backend'] = 'Choose sqlite or mysql.';
+    }
+
+    return errors;
+}
+
 function parseLegacyEnvFile(filePath: string): Record<string, string> {
     const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
     const env: Record<string, string> = {};
@@ -232,6 +310,7 @@ function migrateFromLegacyEnv(defaults: WorldConfig, env: Record<string, string>
 
     config.web.port = tryParseInt(env.WEB_PORT, config.web.port);
     config.web.allowedOrigin = tryParseString(env.WEB_ALLOWED_ORIGIN, config.web.allowedOrigin);
+    config.web.trustProxy = tryParseString(env.WEB_TRUST_PROXY, config.web.trustProxy);
     config.web.managementPort = tryParseInt(env.WEB_MANAGEMENT_PORT, config.web.managementPort);
 
     config.engine.revision = tryParseInt(env.ENGINE_REVISION, config.engine.revision);

@@ -20,10 +20,5 @@ printCrcs('title', cache.read(0, 1)!);
 printCrcs('config', cache.read(0, 2)!);
 printCrcs('interface', cache.read(0, 3)!);
 printCrcs('media', cache.read(0, 4)!);
-printCrcs('versionlist', cache.read(0, 5)!);
-printCrcs('textures', cache.read(0, 6)!);
 printCrcs('wordenc', cache.read(0, 7)!);
 printCrcs('synth', cache.read(0, 8)!);
-
-// const wordenc = new Packet(cache.read(0, 7));
-// wordenc.save('data/raw/wordenc', wordenc.length);

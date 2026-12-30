@@ -17,11 +17,12 @@ import NullClientSocket from '#/server/NullClientSocket.js';
 
 import { LoggerEventType } from '#/server/logger/LoggerEventType.js';
 
+import { setupRoutes } from '#/server/setup/SetupRoutes.js';
+
 import WSClientSocket from '#/server/ws/WSClientSocket.js';
 
 import Environment from '#/util/Environment.js';
 import { tryParseInt } from '#/util/TryParse.js';
-import { createDefaultWorldConfig, loadWorldConfig, normalizeWorldConfig, saveWorldConfig } from '#/util/WorldConfig.js';
 
 function resolveContentPath(name: string): string | null {
     let decodedName: string;
@@ -50,7 +51,20 @@ function fileExists(filePath: string): boolean {
     }
 }
 
+// empty = ignore forwarded headers, 'true' = trust any proxy, otherwise a comma-separated list of proxy IPs/CIDRs
+function resolveTrustProxy(value: string): boolean | string {
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || trimmed === 'false') {
+        return false;
+    } else if (trimmed === 'true') {
+        return true;
+    }
+
+    return trimmed;
+}
+
 const fastify = Fastify({
+    trustProxy: resolveTrustProxy(Environment.web.trustProxy)
     // logger: true
 });
 
@@ -97,7 +111,7 @@ fastify.route({
                     socket.terminate();
                 }
             },
-            req.socket.remoteAddress ?? 'unknown'
+            req.ip ?? 'unknown'
         );
 
         socket.on('message', (message: Buffer<ArrayBufferLike>) => {
@@ -322,27 +336,7 @@ management.get('/prometheus', async (_req, reply) => {
     return register.metrics();
 });
 
-management.get('/setup', async (_req, reply) => {
-    return reply.viewAsync('setup.ejs');
-});
-
-management.get('/setup/config', async () => {
-    return {
-        config: loadWorldConfig(),
-        defaults: createDefaultWorldConfig(),
-        path: 'data/config/world.json'
-    };
-});
-
-management.put('/setup/config', async req => {
-    const config = normalizeWorldConfig(req.body);
-    saveWorldConfig(config);
-
-    return {
-        config,
-        restartRequired: true
-    };
-});
+management.register(setupRoutes, { running: true });
 
 export async function startManagementWeb() {
     await management.listen({ port: Environment.web.managementPort, host: '0.0.0.0' });
