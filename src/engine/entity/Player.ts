@@ -2,6 +2,7 @@ import { PlayerInfoProt, Visibility } from '#/network/rsbuf/index.js';
 import { CollisionFlag, CollisionType } from '#/engine/routefinder/index.js';
 
 import Component from '#/cache/config/Component.js';
+import EnumType from '#/cache/config/EnumType.js';
 import FontType from '#/cache/config/FontType.js';
 import InvType from '#/cache/config/InvType.js';
 import LocType from '#/cache/config/LocType.js';
@@ -322,6 +323,7 @@ export default class Player extends PathingEntity {
     skillLevel: number = 0;
     headicons: number = 0;
     baseLevels = new Uint8Array(21);
+    relicXpNext: number[] = new Array(21).fill(0); // relic hook: per stat, the next xp (tenths) at which an xp task may complete
     lastStats: Int32Array = new Int32Array(21); // we track this so we know to flush stats only once a tick on changes
     lastLevels: Uint8Array = new Uint8Array(21); // we track this so we know to flush stats only once a tick on changes
     originX: number = -1;
@@ -580,6 +582,10 @@ export default class Player extends PathingEntity {
         this.moveSpeed = MoveSpeed.INSTANT;
         this.tele = true;
         this.jump = true;
+        // relic hook: xp tasks for xp already held (after the login script, which starts the run)
+        for (let stat = 0; stat < this.stats.length; stat++) {
+            this.relicXpTasks(stat);
+        }
     }
 
     triggerMapzone(x: number, z: number) {
@@ -1845,14 +1851,26 @@ export default class Player extends PathingEntity {
             return;
         }
 
-        const multi = allowMulti ? (this.getVar(VarPlayerType.getId('relic_quest_xp_off')) ? 1 : Environment.node.xpRate * Math.max(1, this.getVar(VarPlayerType.getId('relic_xp_factor')) as number)) : 1;
+        // relic hook: %relic_quest_xp_off 2 = no XP at all (Quest Pass rewards), 1 = exactly 1x (Druidic Ritual starter). Otherwise the
+        // engine base rate times 1.5 per completed relic pick after the first (%relic_picks), rounded once, to the final tenths.
+        const questXp = allowMulti ? (this.getVar(VarPlayerType.getId('relic_quest_xp_off')) as number) : 0;
+        if (questXp === 2) {
+            return;
+        }
+        let gained = xp;
+        if (allowMulti && questXp === 0) {
+            const picks = this.getVar(VarPlayerType.getId('relic_picks')) as number;
+            gained = Math.round(xp * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 1)));
+        }
+
         // cap to 200m, this is represented as "2 billion" because we use 32-bit signed integers and divide by 10 to give us a decimal point.
         // Clamp before storing: this.stats is an Int32Array, so adding first wrapped a gain past 2^31 to a negative value (relic fix).
-        this.stats[stat] = Math.min(2_000_000_000, this.stats[stat] + xp * multi);
-        this.relicWellspring(stat, xp * multi);
+        this.stats[stat] = Math.min(2_000_000_000, this.stats[stat] + gained);
+        this.relicWellspring(stat, gained);
+        this.relicXpTasks(stat); // relic hook
         if (!shared) {
             this.relicGreenThumb(stat, xp);
-            this.relicFellowship(stat, xp * multi);
+            this.relicFellowship(stat, gained);
         }
 
         const before = this.baseLevels[stat];
@@ -1909,6 +1927,31 @@ export default class Player extends PathingEntity {
         if (this.combatLevel != this.getCombatLevel()) {
             this.combatLevel = this.getCombatLevel();
             this.buildAppearance(this.appearanceInv);
+        }
+    }
+
+    // relic hook: xp tasks (mods/relics, enum relic_xp_thresholds, tenths). Queues [queue,relic_xp] only when the stat first
+    // reaches its next threshold (one compare on every other xp drop). relicXpNext starts at 0, so xp already held is found on
+    // the first drop or at login.
+    relicXpTasks(stat: number) {
+        const xp = this.stats[stat];
+        if (xp < this.relicXpNext[stat]) {
+            return;
+        }
+        const thresholds = EnumType.getByName('relic_xp_thresholds');
+        const script = ScriptProvider.getByName('[queue,relic_xp]');
+        let next = Number.POSITIVE_INFINITY;
+        let reached = false;
+        for (const value of thresholds?.values.values() ?? []) {
+            if (xp >= (value as number)) {
+                reached = true;
+            } else {
+                next = Math.min(next, value as number);
+            }
+        }
+        this.relicXpNext[stat] = next;
+        if (reached && script) {
+            this.enqueueScript(script, PlayerQueueType.ENGINE, 0, [stat, xp]);
         }
     }
 
