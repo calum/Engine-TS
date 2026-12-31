@@ -25,6 +25,7 @@ export interface WorldConfig {
         xpRate: number;
         skillingSecondChance: boolean;
         prayerKeepsAction: boolean;
+        allMulti: boolean;
         production: boolean;
         accessCode: string;
         minimumWealthValueEvent: number;
@@ -103,6 +104,7 @@ export function createDefaultWorldConfig(): WorldConfig {
             xpRate: 1,
             skillingSecondChance: true,
             prayerKeepsAction: true,
+            allMulti: true,
             production: false,
             accessCode: '',
             minimumWealthValueEvent: 10,
@@ -322,6 +324,7 @@ function migrateFromLegacyEnv(defaults: WorldConfig, env: Record<string, string>
     config.node.xpRate = tryParseInt(env.NODE_XPRATE, config.node.xpRate);
     config.node.skillingSecondChance = tryParseBoolean(env.NODE_SKILLING_SECOND_CHANCE, config.node.skillingSecondChance);
     config.node.prayerKeepsAction = tryParseBoolean(env.NODE_PRAYER_KEEPS_ACTION, config.node.prayerKeepsAction);
+    config.node.allMulti = tryParseBoolean(env.NODE_ALL_MULTI, config.node.allMulti);
     config.node.production = tryParseBoolean(env.NODE_PRODUCTION, config.node.production);
     config.node.accessCode = tryParseString(env.NODE_ACCESS_CODE, config.node.accessCode);
     config.node.minimumWealthValueEvent = tryParseInt(env.NODE_MINIMUM_WEALTH_VALUE_EVENT, config.node.minimumWealthValueEvent);
