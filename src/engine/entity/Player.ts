@@ -483,6 +483,7 @@ export default class Player extends PathingEntity {
         if (respawn) {
             this.unfocus();
         }
+        if (this.runDir !== -1) this.relicHotfootRan(); // relic hook: before the reset clears this tick's run step
         super.resetPathingEntity();
         this.repathed = false;
         this.protect = false;
@@ -1937,6 +1938,20 @@ export default class Player extends PathingEntity {
         if (this.combatLevel != this.getCombatLevel()) {
             this.combatLevel = this.getCombatLevel();
             this.buildAppearance(this.appearanceInv);
+        }
+    }
+
+    // relic hook: Hotfoot (relic 34, bit 2 of %relic_owned2): agility and cooking rolls never fail (PlayerOps STAT_RANDOM)
+    relicHotfoot(): boolean {
+        const id = VarPlayerType.getId('relic_owned2');
+        return id !== -1 && (((this.getVar(id) as number) >>> 2) & 1) === 1;
+    }
+
+    // relic hook: Hotfoot counts the ticks in which the owner ran in %relic_g6; [softtimer,relic_hotfoot] pays them
+    relicHotfootRan() {
+        if (this.relicHotfoot()) {
+            const id = VarPlayerType.getId('relic_g6');
+            this.setVar(id, (this.getVar(id) as number) + 1);
         }
     }
 

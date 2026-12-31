@@ -594,6 +594,12 @@ const PlayerOps: CommandHandlers = {
     [ScriptOpcode.STAT_RANDOM]: state => {
         const [stat, low, high] = state.popInts(3);
 
+        // relic hook: Hotfoot never fails an agility obstacle or burns food
+        if ((stat === PlayerStat.AGILITY || stat === PlayerStat.COOKING) && state.activePlayer.relicHotfoot()) {
+            state.pushInt(1);
+            return;
+        }
+
         const level = state.activePlayer.levels[stat];
         const clampedLevel = Math.min(level, 99);
         const value = Math.floor((low * (99 - clampedLevel)) / 98) + Math.floor((high * (clampedLevel - 1)) / 98) + 1;
