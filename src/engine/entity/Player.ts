@@ -8,6 +8,7 @@ import InvType from '#/cache/config/InvType.js';
 import LocType from '#/cache/config/LocType.js';
 import NpcType from '#/cache/config/NpcType.js';
 import ObjType from '#/cache/config/ObjType.js';
+import CategoryType from '#/cache/config/CategoryType.js';
 import { ParamHelper } from '#/cache/config/ParamHelper.js';
 import ParamType from '#/cache/config/ParamType.js';
 import ScriptVarType from '#/cache/config/ScriptVarType.js';
@@ -33,6 +34,7 @@ import PathingEntity from '#/engine/entity/PathingEntity.js';
 import { PlayerLoading } from '#/engine/entity/PlayerLoading.js';
 import { PlayerQueueRequest, PlayerQueueType, QueueType, ScriptArgument } from '#/engine/entity/PlayerQueueRequest.js';
 import { PlayerStat, PlayerStatEnabled, PlayerStatFree, PlayerStatNameMap } from '#/engine/entity/PlayerStat.js';
+import { NpcStat } from '#/engine/entity/NpcStat.js';
 import InputTracking from '#/engine/entity/tracking/InputTracking.js';
 import { WealthEventParams } from '#/engine/entity/tracking/WealthEvent.js';
 import { changeNpcCollision, changePlayerOccCollision, findNaivePath, reachedEntity, reachedLoc, reachedObj } from '#/engine/GameMap.js';
@@ -76,6 +78,9 @@ import UpdateIgnoreList from '#/network/game/server/model/UpdateIgnoreList.js';
 import Midi from '#/cache/midi/Midi.js';
 
 const RELIC_UNLIMITED_RUN = true; // relic hook: run energy never drains
+// relic hook: Abundance (relic 33): the non-combat skills it keeps 10 levels above base, the extra XP per drop (tenths, before the rate)
+const RELIC_ABUNDANCE_STATS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20];
+const RELIC_ABUNDANCE_XP = 20;
 const RELIC_FELLOWSHIP_RADIUS = 5; // relic hook: Fellowship reaches players this many tiles away (Chebyshev, same level)
 const RELIC_FELLOWSHIP_GLOW_TICKS = 4; // relic hook: a receiver's XP glow is replayed at most this often
 const RELIC_FELLOWSHIP_XP_PERCENT = 50; // relic hook: share of the owner's xp gain that Fellowship gives to each nearby player
@@ -1858,15 +1863,20 @@ export default class Player extends PathingEntity {
             return;
         }
         let gained = xp;
+        const abundant = this.relicAbundant(); // relic hook
         if (allowMulti && questXp === 0) {
             const picks = this.getVar(VarPlayerType.getId('relic_picks')) as number;
-            gained = Math.round(xp * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 1)));
+            const raw = abundant && !shared ? xp + RELIC_ABUNDANCE_XP : xp; // relic hook: Abundance, once per drop
+            gained = Math.round(raw * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 1)));
         }
 
         // cap to 200m, this is represented as "2 billion" because we use 32-bit signed integers and divide by 10 to give us a decimal point.
         // Clamp before storing: this.stats is an Int32Array, so adding first wrapped a gain past 2^31 to a negative value (relic fix).
         this.stats[stat] = Math.min(2_000_000_000, this.stats[stat] + gained);
         this.relicWellspring(stat, gained);
+        if (abundant) {
+            this.relicAbundanceCoins(gained); // relic hook: also at 200m, where the stat itself no longer grows
+        }
         this.relicXpTasks(stat); // relic hook
         if (!shared) {
             this.relicGreenThumb(stat, xp);
@@ -2036,7 +2046,68 @@ export default class Player extends PathingEntity {
         this.enqueueScript(script, PlayerQueueType.ENGINE);
     }
 
+    // relic hook: Abundance (relic 33, bit 1 of %relic_owned2)
+    relicAbundant(): boolean {
+        const id = VarPlayerType.getId('relic_owned2');
+        return id !== -1 && (((this.getVar(id) as number) >>> 1) & 1) === 1;
+    }
+
+    // relic hook: the Abundance boost is a floor of base + 10 on the non-combat skills. Every stat write by a script goes through
+    // changeStat, so a drain, restore, potion, death reset or level-up can never leave the skill below it (and nothing stacks on it:
+    // stat_boost tops out at base + its own amount).
+    relicAbundanceFloor(stat: number) {
+        if (RELIC_ABUNDANCE_STATS.includes(stat) && this.relicAbundant()) {
+            this.levels[stat] = Math.max(this.levels[stat], this.baseLevels[stat] + 10);
+        }
+    }
+
+    // relic hook: 2 coins in the bank per XP gained (after the rate). %relic_r0 holds what is owed in tenths of a coin: the
+    // fraction, or everything while the bank has no room for coins. The bank stack is capped by Inventory.add.
+    relicAbundanceCoins(gained: number) {
+        const varp = VarPlayerType.getId('relic_r0');
+        const owed = Math.min(2_000_000_000, (this.getVar(varp) as number) + gained * 2);
+        const coins = Math.floor(owed / 10);
+        const paid = coins > 0 ? this.invAdd(InvType.getId('bank'), ObjType.getId('coins'), coins) : 0;
+        this.setVar(varp, owed - paid * 10);
+    }
+
+    // relic hook: Soul Harvest (relic 44, bit 12 of %relic_owned2), called by obj_add while a dead npc is the active npc. True: the
+    // bones are not dropped. They give Prayer xp for burying them twice (normal xp path), and each kill that had bones also gives
+    // rune essence (blankrune; no pure essence in rev 289 content), 1 per 5 base hitpoints of the monster, at least 1, to the bank
+    // (noted into the backpack, or at the feet, when the bank stack is full). Quest monkey and Tai Bwo Wannai bones drop as usual.
+    relicSoulHarvest(npc: Npc, type: ObjType, count: number): boolean {
+        const owned = VarPlayerType.getId('relic_owned2');
+        if (owned === -1 || !(((this.getVar(owned) as number) >>> 12) & 1)) {
+            return false;
+        }
+        if (type.category !== CategoryType.getId('bones') || /^(mm_|tbwt_)/.test(type.debugname ?? '') || (npc.isActive && npc.levels[NpcStat.HITPOINTS] !== 0)) {
+            return false;
+        }
+
+        if (npc.relicSoulTick !== World.currentTick) {
+            npc.relicSoulTick = World.currentTick;
+            const essence = ObjType.getByName('blankrune')!;
+            let left = Math.max(1, Math.floor(npc.baseLevels[NpcStat.HITPOINTS] / 5));
+            left -= this.invAdd(InvType.getId('bank'), essence.id, left);
+            if (left > 0) {
+                left -= this.invAdd(InvType.getId('inv'), essence.certlink, left);
+            }
+            if (left > 0) {
+                World.addObj(new Obj(this.level, this.x, this.z, EntityLifeCycle.DESPAWN, essence.certlink, left), this.hash64, 200);
+            }
+        }
+
+        // the burying tasks count a harvested soul
+        const script = ScriptProvider.getByName('[queue,relic_soul_task]');
+        if (script) {
+            this.enqueueScript(script, PlayerQueueType.ENGINE, 0, [type.id]);
+        }
+        this.addXp(PlayerStat.PRAYER, 2 * count * ParamHelper.getIntParam(ParamType.getId('bone_exp'), type, 0));
+        return true;
+    }
+
     changeStat(stat: number) {
+        this.relicAbundanceFloor(stat); // relic hook
         const script = ScriptProvider.getByTrigger(ServerTriggerType.CHANGESTAT, stat, -1);
         if (script) {
             this.enqueueScript(script, PlayerQueueType.ENGINE);

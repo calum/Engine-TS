@@ -190,6 +190,8 @@ export default class Npc extends PathingEntity {
         this.validateDistanceWalked();
     }
 
+    relicSoulTick = -1; // relic hook: tick Soul Harvest last paid essence for this npc's death (once per kill)
+
     cleanup(): void {
         this.nid = -1;
         this.uid = -1;

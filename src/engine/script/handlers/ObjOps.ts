@@ -7,7 +7,7 @@ import { EntityLifeCycle } from '#/engine/entity/EntityLifeCycle.js';
 import Obj from '#/engine/entity/Obj.js';
 import { ObjIterator } from '#/engine/script/ScriptIterators.js';
 import { ScriptOpcode } from '#/engine/script/ScriptOpcode.js';
-import { ActiveObj, ActivePlayer } from '#/engine/script/ScriptPointer.js';
+import { ActiveNpc, ActiveObj, ActivePlayer } from '#/engine/script/ScriptPointer.js';
 import { CommandHandlers } from '#/engine/script/ScriptRunner.js';
 import { check, CoordValid, DurationValid, InvTypeValid, ObjStackValid, ObjTypeValid, ParamTypeValid } from '#/engine/script/ScriptValidators.js';
 import World from '#/engine/World.js';
@@ -36,6 +36,8 @@ const ObjOps: CommandHandlers = {
         if (objType.members && !Environment.node.members) {
             return;
         }
+
+        if (state.pointerGet(ActiveNpc[0]) && state.activePlayer.relicSoulHarvest(state.activeNpc, objType, count)) return; // relic hook
 
         if (!objType.stackable || count === 1) {
             for (let i = 0; i < count; i++) {
