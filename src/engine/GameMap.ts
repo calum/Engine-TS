@@ -90,6 +90,14 @@ export default class GameMap {
     }
 
     isMulti(coord: number): boolean {
+        // -1 = no zone yet (Player.lastZone at login): not multi, so entering the first zone tells the client
+        if (coord === -1) {
+            return false;
+        }
+        // local change: the whole world is multi-way combat (world.json node.allMulti)
+        if (Environment.node.allMulti) {
+            return true;
+        }
         const pos: CoordGrid = CoordGrid.unpackCoord(coord);
         return this.multimap.has(ZoneMap.zoneIndex(pos.x, pos.z, pos.level));
     }
