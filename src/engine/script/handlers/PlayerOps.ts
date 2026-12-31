@@ -600,6 +600,12 @@ const PlayerOps: CommandHandlers = {
             return;
         }
 
+        // relic hook: team bonus, a skilling roll never fails with another player within 5 tiles
+        if (!state.activePlayer.relicPlainRoll() && state.activePlayer.relicTeammateNear()) {
+            state.pushInt(1);
+            return;
+        }
+
         const level = state.activePlayer.levels[stat];
         const clampedLevel = Math.min(level, 99);
         const value = Math.floor((low * (99 - clampedLevel)) / 98) + Math.floor((high * (clampedLevel - 1)) / 98) + 1;

@@ -82,6 +82,7 @@ const RELIC_UNLIMITED_RUN = true; // relic hook: run energy never drains
 const RELIC_ABUNDANCE_STATS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20];
 const RELIC_ABUNDANCE_XP = 20;
 const RELIC_FELLOWSHIP_RADIUS = 5; // relic hook: Fellowship reaches players this many tiles away (Chebyshev, same level)
+const RELIC_TEAM_RADIUS = 5; // relic hook: team bonus reaches this many tiles (Chebyshev, same level)
 const RELIC_FELLOWSHIP_GLOW_TICKS = 4; // relic hook: a receiver's XP glow is replayed at most this often
 const RELIC_FELLOWSHIP_XP_PERCENT = 50; // relic hook: share of the owner's xp gain that Fellowship gives to each nearby player
 const levelExperience = new Int32Array(99);
@@ -1858,7 +1859,7 @@ export default class Player extends PathingEntity {
         }
 
         // relic hook: %relic_quest_xp_off 2 = no XP at all (Quest Pass rewards), 1 = exactly 1x (Druidic Ritual starter). Otherwise the
-        // engine base rate times 1.5 per completed relic pick after the first (%relic_picks), rounded once, to the final tenths.
+        // engine base rate times 1.5 per completed relic pick after the first two (%relic_picks), rounded once, to the final tenths.
         const questXp = allowMulti ? (this.getVar(VarPlayerType.getId('relic_quest_xp_off')) as number) : 0;
         if (questXp === 2) {
             return;
@@ -1868,7 +1869,7 @@ export default class Player extends PathingEntity {
         if (allowMulti && questXp === 0) {
             const picks = this.getVar(VarPlayerType.getId('relic_picks')) as number;
             const raw = abundant && !shared ? xp + RELIC_ABUNDANCE_XP : xp; // relic hook: Abundance, once per drop
-            gained = Math.round(raw * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 1)));
+            gained = Math.round(raw * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 2)));
         }
 
         // cap to 200m, this is represented as "2 billion" because we use 32-bit signed integers and divide by 10 to give us a decimal point.
@@ -2005,6 +2006,31 @@ export default class Player extends PathingEntity {
                 }
             }
         }
+    }
+
+    // relic hook: team bonus. True when another player stands within RELIC_TEAM_RADIUS tiles (same level). Skilling rolls then never fail
+    // (PlayerOps STAT_RANDOM); the combat half is ~relic_team_hit (mods/relics/scripts/relic_team.rs2), with the same radius as a constant there.
+    relicTeammateNear(): boolean {
+        const minX = CoordGrid.zone(this.x - RELIC_TEAM_RADIUS);
+        const maxX = CoordGrid.zone(this.x + RELIC_TEAM_RADIUS);
+        const minZ = CoordGrid.zone(this.z - RELIC_TEAM_RADIUS);
+        const maxZ = CoordGrid.zone(this.z + RELIC_TEAM_RADIUS);
+        for (let zoneX = minX; zoneX <= maxX; zoneX++) {
+            for (let zoneZ = minZ; zoneZ <= maxZ; zoneZ++) {
+                for (const other of World.gameMap.getZone(zoneX << 3, zoneZ << 3, this.level).getAllPlayersSafe()) {
+                    if (other !== this && CoordGrid.distanceToSW(this, other) <= RELIC_TEAM_RADIUS) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // relic hook: ~relic_loot_roll sets %relic_plain_roll around a stat_random that picks which loot comes up: the team bonus leaves it alone
+    relicPlainRoll(): boolean {
+        const id = VarPlayerType.getId('relic_plain_roll');
+        return id !== -1 && this.getVar(id) === 1;
     }
 
     // relic hook: gold spotanim on the feet of a player who just received shared XP, at most every RELIC_FELLOWSHIP_GLOW_TICKS ticks
