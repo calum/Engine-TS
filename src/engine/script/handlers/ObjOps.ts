@@ -3,6 +3,7 @@ import ObjType from '#/cache/config/ObjType.js';
 import { ParamHelper } from '#/cache/config/ParamHelper.js';
 import ParamType from '#/cache/config/ParamType.js';
 import { CoordGrid } from '#/engine/CoordGrid.js';
+import { relicMinionLoot } from '#/engine/script/handlers/relicLoot.js'; // relic hook
 import { EntityLifeCycle } from '#/engine/entity/EntityLifeCycle.js';
 import Obj from '#/engine/entity/Obj.js';
 import { ObjIterator } from '#/engine/script/ScriptIterators.js';
@@ -38,6 +39,9 @@ const ObjOps: CommandHandlers = {
         }
 
         if (state.pointerGet(ActiveNpc[0]) && state.activePlayer.relicSoulHarvest(state.activeNpc, objType, count)) return; // relic hook
+        if (relicMinionLoot(state, position, objType, count)) {
+            return; // relic hook: the Minion relic sent this kill drop to the bank
+        }
 
         if (!objType.stackable || count === 1) {
             for (let i = 0; i < count; i++) {
