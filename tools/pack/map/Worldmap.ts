@@ -531,8 +531,10 @@ export async function packWorldmap(b: Build, maps: BlobStore, dirtyMaps: Set<str
     const floorcol = Buffer.allocUnsafe(2 + FloType.configs.length * 8);
     floorcol.writeUInt16BE(FloType.configs.length & 0xffff, 0);
     for (let i = 0; i < FloType.configs.length; i++) {
-        floorcol.writeInt32BE(refColors[i][0] | 0, 2 + i * 8);
-        floorcol.writeInt32BE(refColors[i][1] | 0, 6 + i * 8);
+        // refColors lists the upstream floors only: floors a mod adds (ids past the table) get a neutral world-map grey
+        const ref = refColors[i] ?? [0x00000016, 0x00504746];
+        floorcol.writeInt32BE(ref[0] | 0, 2 + i * 8);
+        floorcol.writeInt32BE(ref[1] | 0, 6 + i * 8);
     }
 
     const labelsSrc = b
