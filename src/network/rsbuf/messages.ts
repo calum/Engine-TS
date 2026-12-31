@@ -104,7 +104,7 @@ export class PlayerInfoDamage implements InfoMessage {
     ) {}
 
     encode(buf: Packet): void {
-        buf.p1(this.damage);
+        buf.p1(Math.min(this.damage, 255)); // mastery hook: one byte on the wire, a bigger hit must not wrap
         buf.p1(this.damageType);
         buf.p1(this.currentHitpoints);
         buf.p1(this.baseHitpoints);
@@ -276,7 +276,7 @@ export class NpcInfoDamage implements InfoMessage {
     ) {}
 
     encode(buf: Packet): void {
-        buf.p1(this.damage);
+        buf.p1(Math.min(this.damage, 255)); // mastery hook: one byte on the wire, a bigger hit must not wrap
         buf.p1(this.damageType);
         buf.p1(this.currentHitpoints);
         buf.p1(this.baseHitpoints);
