@@ -1133,6 +1133,11 @@ const PlayerOps: CommandHandlers = {
         player.runenergy = Math.min(Math.max(player.runenergy + amount, 0), 10000);
     },
 
+    // custom (inferno): 1 hides the player from everybody and takes them out of the world's sight, collision and input; 0 puts them back
+    [ScriptOpcode.SPECTATE]: state => {
+        state.activePlayer.setSpectating(state.popInt() === 1);
+    },
+
     [ScriptOpcode.AFK_EVENT]: state => {
         state.pushInt((Environment.node.debug || state.activePlayer.staffModLevel < 2) && state.activePlayer.afkEventReady ? 1 : 0);
         state.activePlayer.afkEventReady = false;

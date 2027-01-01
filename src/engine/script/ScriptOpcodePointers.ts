@@ -124,6 +124,9 @@ const ScriptOpcodePointers: {
     [ScriptOpcode.HEADICONS_SET]: {
         require: ['active_player']
     },
+    [ScriptOpcode.SPECTATE]: {
+        require: ['active_player']
+    },
     [ScriptOpcode.HEALENERGY]: {
         require: ['active_player']
     },

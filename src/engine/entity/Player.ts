@@ -388,6 +388,8 @@ export default class Player extends PathingEntity {
 
     staffModLevel: number = 0;
     visibility: Visibility = Visibility.DEFAULT;
+    // custom (inferno): a fallen player watching from beside a friend (setSpectating)
+    spectating: boolean = false;
 
     heroPoints: HeroPoints = new HeroPoints(16); // be sure to reset when stats are recovered/reset
 
@@ -2213,6 +2215,27 @@ export default class Player extends PathingEntity {
             this.masks |= PlayerInfoProt.DAMAGE;
         }
         this.hitmarkSlot++;
+    }
+
+    // custom (inferno): setVisibility(HARD) without the admin chat line, plus: any walk or interaction under way is dropped, and the
+    // packet handlers that act on the world refuse the player (ClientGameProtRepository). isValid() is false for a hidden player, so
+    // huntall, npc targets and the relic team bonuses pass them by; other clients are not sent them.
+    setSpectating(on: boolean) {
+        if (on === this.spectating) {
+            return;
+        }
+        this.spectating = on;
+        if (on) {
+            this.clearInteraction();
+            this.clearWaypoints();
+            changePlayerOccCollision(this.width, this.x, this.z, this.level, false);
+            this.visibility = Visibility.HARD;
+            this.blockWalk = BlockWalk.NONE;
+        } else {
+            this.visibility = Visibility.DEFAULT;
+            this.blockWalk = BlockWalk.PLAYER;
+            changePlayerOccCollision(this.width, this.x, this.z, this.level, true);
+        }
     }
 
     setVisibility(visibility: Visibility) {

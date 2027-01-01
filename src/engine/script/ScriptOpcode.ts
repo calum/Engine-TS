@@ -451,6 +451,7 @@ export const enum ScriptOpcode {
     UID_TOINT, // custom (regroup): a player_uid as a plain int
     WORLD_FLAG_GET, // custom (secret run): a persisted world-wide int flag
     WORLD_FLAG_SET, // custom (secret run): set it (saved to data/world-flags.json)
+    SPECTATE, // custom (inferno): the active player starts (1) or stops (0) spectating
 
     // Debug ops (10000-11000)
     CONSOLE = 10000,
@@ -883,6 +884,7 @@ export const ScriptOpcodeMap: Map<string, number> = new Map([
     ['UID_TOINT', ScriptOpcode.UID_TOINT],
     ['WORLD_FLAG_GET', ScriptOpcode.WORLD_FLAG_GET],
     ['WORLD_FLAG_SET', ScriptOpcode.WORLD_FLAG_SET],
+    ['SPECTATE', ScriptOpcode.SPECTATE],
 
     ['CONSOLE', ScriptOpcode.CONSOLE],
     ['ERROR', ScriptOpcode.ERROR],
