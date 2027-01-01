@@ -388,9 +388,13 @@ export async function packTextures(b: Build): Promise<void> {
     }
 
     const entries: [string, Converted | Uint8Array][] = [];
-    for (let id = 0; id < 50; id++) {
+    // custom: ids 50 and up are textures added by mods (they must be contiguous: the client counts the ones it loaded)
+    const count = Math.max(50, pack.max);
+    for (let id = 0; id < count; id++) {
         entries.push([`${id}.dat`, await image(b, 'textures', pack.getById(id))]);
     }
 
-    writeClient(b, 6, 'textures', spriteJag(entries, false, b, 'textures'), 915347346);
+    const jag = spriteJag(entries, false, b, 'textures');
+    // the checksum is the original 50-texture archive's: it cannot match once textures are added
+    writeClient(b, 6, 'textures', jag, count === 50 ? 915347346 : Packet.getcrc(jag, 0, jag.length));
 }
