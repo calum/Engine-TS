@@ -81,6 +81,7 @@ const RELIC_UNLIMITED_RUN = true; // relic hook: run energy never drains
 // relic hook: Abundance (relic 33): the non-combat skills it keeps 10 levels above base, the extra XP per drop (tenths, before the rate)
 const RELIC_ABUNDANCE_STATS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20];
 const RELIC_ABUNDANCE_XP = 20;
+const RELIC_WELLSPRING_BUNDLE = 1000; // relic hook: ^relic_wellspring_xp_per_bundle (mods/relics/configs/relic_wellspring.constant)
 const RELIC_FELLOWSHIP_RADIUS = 5; // relic hook: Fellowship reaches players this many tiles away (Chebyshev, same level)
 const RELIC_TEAM_RADIUS = 5; // relic hook: team bonus reaches this many tiles (Chebyshev, same level)
 const RELIC_FELLOWSHIP_GLOW_TICKS = 4; // relic hook: a receiver's XP glow is replayed at most this often
@@ -2114,13 +2115,13 @@ export default class Player extends PathingEntity {
         this.setVar(varp, owed - paid * 10);
     }
 
-    // relic hook: Soul Harvest (relic 44, bit 12 of %relic_owned2), called by obj_add while a dead npc is the active npc. True: the
-    // bones are not dropped. They give Prayer xp for burying them twice (normal xp path), and each kill that had bones also gives
-    // rune essence (blankrune; no pure essence in rev 289 content), 1 per 5 base hitpoints of the monster, at least 1, to the bank
-    // (noted into the backpack, or at the feet, when the bank stack is full). Quest monkey and Tai Bwo Wannai bones drop as usual.
+    // relic hook: the soul half of Rune Wellspring (relic 21; it was Soul Harvest, relic 44, until 2027-01-02), called by obj_add while a
+    // dead npc is the active npc. True: the bones are not dropped. They give Prayer xp for burying them twice (normal xp path), and each
+    // kill that had bones also pays essence bundles, 1 per 5 base hitpoints of the monster, at least 1, through the same pot as the xp
+    // (relicWellspring). Quest monkey and Tai Bwo Wannai bones drop as usual.
     relicSoulHarvest(npc: Npc, type: ObjType, count: number): boolean {
-        const owned = VarPlayerType.getId('relic_owned2');
-        if (owned === -1 || !(((this.getVar(owned) as number) >>> 12) & 1)) {
+        const owned = VarPlayerType.getId('relic_owned');
+        if (owned === -1 || !(((this.getVar(owned) as number) >>> 21) & 1)) {
             return false;
         }
         if (type.category !== CategoryType.getId('bones') || /^(mm_|tbwt_)/.test(type.debugname ?? '') || (npc.isActive && npc.levels[NpcStat.HITPOINTS] !== 0)) {
@@ -2129,15 +2130,7 @@ export default class Player extends PathingEntity {
 
         if (npc.relicSoulTick !== World.currentTick) {
             npc.relicSoulTick = World.currentTick;
-            const essence = ObjType.getByName('blankrune')!;
-            let left = Math.max(1, Math.floor(npc.baseLevels[NpcStat.HITPOINTS] / 5));
-            left -= this.invAdd(InvType.getId('bank'), essence.id, left);
-            if (left > 0) {
-                left -= this.invAdd(InvType.getId('inv'), essence.certlink, left);
-            }
-            if (left > 0) {
-                World.addObj(new Obj(this.level, this.x, this.z, EntityLifeCycle.DESPAWN, essence.certlink, left), this.hash64, 200);
-            }
+            this.relicWellspring(PlayerStat.PRAYER, Math.max(1, Math.floor(npc.baseLevels[NpcStat.HITPOINTS] / 5)) * RELIC_WELLSPRING_BUNDLE);
         }
 
         // the burying tasks count a harvested soul
