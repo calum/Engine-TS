@@ -1872,7 +1872,7 @@ export default class Player extends PathingEntity {
         if (allowMulti && questXp === 0) {
             const picks = this.getVar(VarPlayerType.getId('relic_picks')) as number;
             const raw = abundant && !shared ? xp + RELIC_ABUNDANCE_XP : xp; // relic hook: Abundance, once per drop
-            gained = Math.round(raw * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 2)));
+            gained = Math.round(raw * Environment.node.xpRate * Math.pow(1.5, Math.max(0, picks - 1)));
         }
 
         // cap to 200m, this is represented as "2 billion" because we use 32-bit signed integers and divide by 10 to give us a decimal point.
